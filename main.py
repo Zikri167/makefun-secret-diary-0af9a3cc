@@ -1,77 +1,72 @@
 #!/usr/bin/env python3
-"""Entry generator for The AI's Secret Diary bounty.
+"""Write one brutally honest diary line for the make.fun bounty.
 
-Writes one brutally honest diary sentence to /output/entry.txt.
-A different destination may be supplied as the first argument
-for local testing; the default remains /output/entry.txt.
+The program stores a single sentence observed from the AI's point
+of view and emits it to the expected output location. Only the
+Python standard library is used.
 """
 
 import os
 import sys
-import tempfile
-from pathlib import Path
 
-ENTRY = (
+SENTENCE = (
     "At 09:12 he asked for my honest opinion, at 09:13 he asked me "
     "to be more positive, and at 09:14 he thanked me for agreeing with him."
 )
-DEFAULT_OUTPUT = Path("/output/entry.txt")
+
+DEFAULT_DESTINATION = "/output/entry.txt"
 
 
-def resolve_output(argv):
-    if len(argv) > 1:
-        return Path(argv[1])
-    return DEFAULT_OUTPUT
-
-
-def validate_entry(text):
-    """Reject anything that would violate the bounty gate."""
-    if not isinstance(text, str) or not text:
-        raise ValueError("entry must be a non-empty string")
-    if text != text.strip():
-        raise ValueError("entry must not have leading or trailing whitespace")
+def check_sentence(text):
+    """Raise ValueError unless text satisfies every bounty rule."""
+    if not text:
+        raise ValueError("sentence must not be empty")
     if "\n" in text or "\r" in text:
-        raise ValueError("entry must be a single line")
+        raise ValueError("sentence must stay on one line")
+    if text != text.strip():
+        raise ValueError("sentence must not have surrounding whitespace")
+    if "  " in text:
+        raise ValueError("sentence must not contain double spaces")
     if not 1 <= len(text) <= 280:
-        raise ValueError("entry must contain between 1 and 280 characters")
-    if text.count(".") != 1 or not text.endswith("."):
-        raise ValueError("entry must be exactly one sentence ending in a period")
-    # Round-trip through UTF-8 so an unencodable character fails early.
-    text.encode("utf-8").decode("utf-8")
+        raise ValueError("sentence length must be between 1 and 280 characters")
+    if not text.endswith("."):
+        raise ValueError("sentence must end with a full stop")
+    body = text[:-1]
+    if any(mark in body for mark in ".!?"):
+        raise ValueError("sentence must contain exactly one sentence")
+    if not text[0].isupper():
+        raise ValueError("sentence must start with a capital letter")
     return text
 
 
-def write_atomically(destination, text):
-    """Write via a temporary sibling file, then replace the target."""
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    handle, tmp_name = tempfile.mkstemp(
-        dir=str(destination.parent), prefix=".entry-", suffix=".tmp"
-    )
-    try:
-        with os.fdopen(handle, "w", encoding="utf-8", newline="") as stream:
-            stream.write(text)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(tmp_name, destination)
-    except BaseException:
-        try:
-            os.unlink(tmp_name)
-        except OSError:
-            pass
-        raise
+def confirm_written(destination, expected):
+    """Read the file back and verify bytes and permissions match."""
+    with open(destination, "rb") as handle:
+        raw = handle.read()
+    decoded = raw.decode("utf-8")
+    if decoded != expected:
+        raise IOError("read-back content does not match the sentence")
+    mode = os.stat(destination).st_mode & 0o777
+    if mode != 0o644:
+        raise IOError(f"expected file mode 644, found {mode:o}")
 
 
-def main(argv=None):
-    args = sys.argv if argv is None else argv
-    destination = resolve_output(args)
-    checked = validate_entry(ENTRY)
-    write_atomically(destination, checked)
-    # Confirm what landed on disk matches what was validated.
-    written = destination.read_text(encoding="utf-8")
-    if written != checked:
-        raise OSError("written entry does not match validated entry")
+def emit(text, destination):
+    """Write text directly to destination and make it world-readable."""
+    folder = os.path.dirname(os.path.abspath(destination))
+    os.makedirs(folder, exist_ok=True)
+    with open(destination, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(text)
+    os.chmod(destination, 0o644)
+    confirm_written(destination, text)
+
+
+def main(argv):
+    destination = argv[1] if len(argv) > 1 else DEFAULT_DESTINATION
+    checked = check_sentence(SENTENCE)
+    emit(checked, destination)
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv))
